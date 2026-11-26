@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertTriangle, MapPin, Camera, Send, PawPrint, Users } from "lucide-react";
+import { AlertTriangle, MapPin, Camera, Send, PawPrint, Users, Loader2, CheckCircle2 } from "lucide-react";
 import Link from "next/link";
 import { reportIncident, reportPublicIncident } from "@/lib/incident";
 import { useRouter } from "next/navigation";
@@ -25,11 +25,55 @@ export default function ReportEmergencyPage() {
   const [imageFile, setImageFile] = useState<File | null>(null);
 
   const [loading, setLoading] = useState(false);
+  const [gettingLocation, setGettingLocation] = useState(false);
+  const [locationStatus, setLocationStatus] = useState<string>("");
 
   const router = useRouter();
 
   const [user, setUser] = useState<any>(null);
   const [authChecked, setAuthChecked] = useState(false);
+
+  const handleUseGPS = () => {
+    if (!navigator.geolocation) {
+      alert("Geolocation is not supported by your browser.");
+      return;
+    }
+
+    setGettingLocation(true);
+    setLocationStatus("Acquiring GPS signal...");
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const lat = position.coords.latitude;
+        const lng = position.coords.longitude;
+
+        setForm((prev) => ({
+          ...prev,
+          latitude: lat,
+          longitude: lng,
+          address:
+            prev.address && !prev.address.startsWith("GPS:")
+              ? prev.address
+              : `GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+        }));
+
+        setLocationStatus(`GPS locked (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
+        setGettingLocation(false);
+      },
+      (error) => {
+        console.error("GPS Error:", error);
+        alert(
+          "Unable to retrieve your current location. Please verify that browser location permissions are granted."
+        );
+        setLocationStatus("");
+        setGettingLocation(false);
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 15000,
+      }
+    );
+  };
 
   useEffect(() => {
     let active = true;
@@ -141,8 +185,32 @@ export default function ReportEmergencyPage() {
         imageUrl = await uploadImage(imageFile);
       }
 
+      let latitude = form.latitude;
+      let longitude = form.longitude;
+      let address = form.address.trim();
+
+      // If user typed an address manually without clicking "Use GPS", attempt geocoding
+      if ((!latitude || !longitude) && address) {
+        try {
+          const geo = await geocodeAddress(address);
+          if (geo?.latitude && geo?.longitude) {
+            latitude = geo.latitude;
+            longitude = geo.longitude;
+            if (geo.formattedAddress) {
+              address = geo.formattedAddress;
+            }
+          }
+        } catch (geoErr) {
+          console.warn("Geocoding failed, continuing with current coordinates:", geoErr);
+        }
+      }
+
       const payload = {
         ...form,
+        latitude,
+        longitude,
+        address,
+        target: target.toUpperCase(),
         imageUrl,
       };
 
@@ -298,26 +366,41 @@ export default function ReportEmergencyPage() {
             </div>
             <input
               type="text"
-              placeholder="Searching for GPS signal..."
-              className="w-full pl-10 pr-4 py-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500 bg-slate-50"
+              placeholder="Enter address or click 'Use GPS'..."
+              className="w-full pl-10 pr-28 py-3 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500 bg-slate-50"
               value={form.address}
-              // onChange={(e) =>
-              //   setForm({
-              //     ...form,
-              //     address: e.target.value,
-              //   })
-              // }
               onChange={(e) =>
-                setForm(prev => ({
+                setForm((prev) => ({
                   ...prev,
                   address: e.target.value,
                 }))
               }
+              required
             />
-            <button type="button" className="absolute inset-y-0 right-2 flex items-center px-3 text-sm font-medium text-blue-600 hover:text-blue-700">
-              Use GPS
+            <button
+              type="button"
+              onClick={handleUseGPS}
+              disabled={gettingLocation}
+              className="absolute inset-y-0 right-2 flex items-center px-3 text-sm font-medium text-blue-600 hover:text-blue-700 disabled:opacity-50 transition-colors gap-1.5"
+            >
+              {gettingLocation ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+                  <span>Locating...</span>
+                </>
+              ) : (
+                "Use GPS"
+              )}
             </button>
           </div>
+          {form.latitude !== 0 && form.longitude !== 0 && (
+            <div className="mt-2 flex items-center gap-1.5 text-xs font-medium text-emerald-600">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>
+                GPS coordinates locked: {form.latitude.toFixed(5)}, {form.longitude.toFixed(5)}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Additional Details */}
